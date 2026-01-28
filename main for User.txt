@@ -1,0 +1,81 @@
+from inputFiles import inputFiles
+from AWSLogin import AWSLogin
+from session import session
+from caseInfo import caseInfo
+from dataList import dataList
+from legsInfo import legsInfo
+from wordsPhrases import wordsPhrases
+from sendEmail import sendEmail
+from sendLogs import sendLogs
+from pyxlsb import open_workbook
+from moveToFolder import moveToFolder
+from caseData import caseData
+import logging
+import os
+
+#Delete previous project logs
+projectLogs = os.environ.get("Project_Logs")
+os.remove(projectLogs)
+#Initialize logging events
+logging.basicConfig(level=logging.DEBUG,format="%(asctime)s %(levelname)s: %(message)s",datefmt="%Y-%m-%d %H:%M:%S",filename=projectLogs)
+#Get input files/data
+closeEvent, inputDict, fileInput= inputFiles()
+uploadedFolder = os.environ.get("Annots_Uploaded_Path")
+missingCaseFolder = os.environ.get("Annots_Missing_Case_Path")
+#If input gui is not closed, proceed
+if closeEvent == False:
+    logging.info("preparing to login...")
+    print("preparing to login...")
+    #Start browser session
+    driver = session()
+    #Logging in to casebase tool
+    loginEvent = AWSLogin(driver)
+    #If login is successful, proceed
+    try:
+        if loginEvent == True:
+            errorBody = ""
+            for excel in inputDict.values():
+                #With every excel path found in folder input
+                with open_workbook(excel) as wb:
+                    #get each data and store in different dictionaries
+                    caseInfoDict, legsDict, caseDict, wPDict = dataList(wb)
+                    #start bot run with main case entry
+                    errorBody, mNc, mainCaseFound = caseInfo(caseInfoDict, errorBody, driver)
+                    if mainCaseFound == True:
+                        #Iterate through each cases to upload
+                        missingExcel = []
+                        errorBody, missingExcel = caseData(caseDict, errorBody, driver, mNc, missingExcel, excel)
+                        errorBody = legsInfo(mNc, legsDict, errorBody, driver)
+                        errorBody = wordsPhrases(mNc, wPDict, errorBody, driver)
+                        caseInfoDict.clear()
+                        legsDict.clear()
+                        caseDict.clear()
+                        wPDict.clear()
+                        driver.minimize_window()
+                        driver.get("http://10.181.162.87/Casebaseau/Home/frmsearch?newsearch")
+                        wb.close()
+                        if (excel in missingExcel) or (mNc in errorBody):
+                            #Move to appropriate folder
+                            print("move to missing case folder...")
+                            moveToFolder(missingCaseFolder, excel, fileInput)
+                        elif not mNc in errorBody:
+                            #Move to appropriate folder
+                            print("move to uploaded folder...")
+                            moveToFolder(uploadedFolder, excel, fileInput)
+                    else:
+                        logging.error("Main case is not found. Kindly revisit excel file.")
+                        print("Main case is not found. Kindly revisit excel file.")
+                        wb.close()
+                        #Move to appropriate folder
+                        print("move to missing case folder...")
+                        moveToFolder(missingCaseFolder, excel, fileInput)
+            driver.quit()
+    except Exception:
+        logging.error("file: main; error: There is an error that occurred. Kindly rerun the bot.")
+        logging.error(Exception)
+        print("file: main; error: There is an error that occurred. Kindly rerun the bot.")
+    if not errorBody == "":
+        sendEmail(errorBody)
+    sendLogs(projectLogs)
+else:
+    print("no input data...")
